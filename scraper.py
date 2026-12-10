@@ -54,13 +54,13 @@ URL_59_TEMPLATE = (
     "/RAA-du-departement-du-Nord/{annee}/{mois}"
 )
 URL_62_TEMPLATE = (
-    "https://www.pas-de-calais.gouv.fr/Publications/Recueil-des-actes-administratifs"
-    "/{annee}-Recueils-des-actes-administratifs"
+    "https://www.pas-de-calais.gouv.fr/raa-recueils-des-actes-administratifs"
+    "?month={mois}&year={annee}"
 )
 
 
-def url_pdc_annee(annee: int) -> str:
-    return URL_62_TEMPLATE.format(annee=annee)
+def url_pdc_mois(annee: int, mois: int) -> str:
+    return URL_62_TEMPLATE.format(annee=annee, mois=mois)
 
 _BASE         = Path(__file__).resolve().parent
 PDF_DIR       = _BASE / "pdfs_downloaded"
@@ -265,27 +265,43 @@ def scraper_nord() -> list[dict]:
 
 def scraper_pdc() -> list[dict]:
     """
-    Page annuelle du Pas-de-Calais.
-    L'année est construite dynamiquement ; fallback sur l'année précédente
-    si la page de l'année courante est introuvable (début janvier).
-    """
-    annee = date.today().year
-    for tentative in range(2):
-        url = url_pdc_annee(annee)
-        print(f"  [Tentative {tentative}] URL : {url}")
-        r = get_page(url)
-        if r is not None:
-            pdfs = extraire_pdfs(r.text, BASE_62)
-            print(f"  Liens PDF trouves sur la page : {len(pdfs)}")
-            for p in pdfs[:3]:
-                print(f"    - {p['nom']}")
-            if len(pdfs) > 3:
-                print(f"    ... ({len(pdfs) - 3} autres)")
-            return pdfs
-        annee -= 1
+    Page filtrée par mois/année du Pas-de-Calais (nouvelle structure du site
+    depuis décembre 2026 : ?month=M&year=Y, un seul mois par page).
 
-    print("  Impossible d'acceder a la page Pas-de-Calais.")
-    return []
+    On récupère le mois courant ET le mois précédent, car la préfecture
+    publie parfois en retard des recueils datés du mois précédent (ex. un
+    recueil "en date du 30 novembre" mis en ligne début décembre reste classé
+    sous le filtre "Novembre" malgré sa date de mise en ligne).
+    """
+    aujourd_hui = date.today()
+    mois_a_tester = [
+        (aujourd_hui.year, aujourd_hui.month),
+        _mois_precedent(aujourd_hui.year, aujourd_hui.month),
+    ]
+
+    vus = set()
+    pdfs_total: list[dict] = []
+    for annee, mois in mois_a_tester:
+        url = url_pdc_mois(annee, mois)
+        print(f"  [{annee}-{mois:02d}] URL : {url}")
+        r = get_page(url)
+        if r is None:
+            print(f"  Impossible d'acceder a la page Pas-de-Calais pour {mois:02d}/{annee}.")
+            continue
+        pdfs = extraire_pdfs(r.text, BASE_62)
+        print(f"  Liens PDF trouves sur la page : {len(pdfs)}")
+        for p in pdfs:
+            if p["nom"] in vus:
+                continue
+            vus.add(p["nom"])
+            pdfs_total.append(p)
+
+    for p in pdfs_total[:3]:
+        print(f"    - {p['nom']}")
+    if len(pdfs_total) > 3:
+        print(f"    ... ({len(pdfs_total) - 3} autres)")
+
+    return pdfs_total
 
 
 # ── Filtres ───────────────────────────────────────────────────────────────────
